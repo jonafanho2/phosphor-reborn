@@ -1,7 +1,7 @@
 <img src="src/main/resources/assets/phosphor/icon.png" width="128">
 
 # Phosphor (for Fabric/NeoForge)
-![GitHub license](https://img.shields.io/github/license/CaffeineMC/phosphor-fabric.svg)
+![GitHub license](https://img.shields.io/github/license/jonafanho2/phosphor-reborn.svg)
 ![GitHub issues](https://img.shields.io/github/issues/jonafanho2/phosphor-reborn.svg)
 ![GitHub tag](https://img.shields.io/github/v/tag/phosphor-reborn.svg)
 
