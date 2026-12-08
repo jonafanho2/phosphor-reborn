@@ -2,36 +2,36 @@ package net.caffeinemc.phosphor.mixin.chunk.light;
 
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import net.caffeinemc.phosphor.common.util.collections.DoubleBufferedLong2ObjectHashMap;
-import net.minecraft.world.chunk.ChunkNibbleArray;
-import net.minecraft.world.chunk.ChunkToNibbleArrayMap;
+import net.minecraft.world.level.chunk.DataLayer;
+import net.minecraft.world.level.lighting.DataLayerStorageMap;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Overwrite;
 import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.Unique;
 
-@Mixin(ChunkToNibbleArrayMap.class)
+@Mixin(DataLayerStorageMap.class)
 public abstract class MixinChunkToNibbleArrayMap {
     @Shadow
     private boolean cacheEnabled;
 
     @Shadow
     @Final
-    private long[] cachePositions;
+    private long[] lastSectionKeys;
 
     @Shadow
     @Final
-    private ChunkNibbleArray[] cacheArrays;
+    private DataLayer[] lastSections;
 
     @Shadow
     public abstract void clearCache();
 
     @Shadow
     @Final
-    protected Long2ObjectOpenHashMap<ChunkNibbleArray> arrays;
+    protected Long2ObjectOpenHashMap<DataLayer> map;
 
     @Unique
-    private DoubleBufferedLong2ObjectHashMap<ChunkNibbleArray> queue;
+    private DoubleBufferedLong2ObjectHashMap<DataLayer> queue;
     @Unique
     private boolean isShared;
     // Indicates whether or not the extended data structures have been initialized
@@ -53,10 +53,10 @@ public abstract class MixinChunkToNibbleArrayMap {
      * @author JellySquid
      */
     @Overwrite
-    public void replaceWithCopy(long pos) {
+    public void copyDataLayer(long sectionPos) {
         this.checkExclusiveOwner();
 
-        this.queue.putSync(pos, this.queue.getSync(pos).copy());
+        this.queue.putSync(sectionPos, this.queue.getSync(sectionPos).copy());
 
         this.clearCache();
     }
@@ -67,30 +67,30 @@ public abstract class MixinChunkToNibbleArrayMap {
      */
     @SuppressWarnings("OverwriteModifiers")
     @Overwrite
-    public ChunkNibbleArray get(long pos) {
+    public DataLayer getLayer(long sectionPos) {
         if (this.cacheEnabled) {
             // Hoist array field access out of the loop to allow the JVM to drop bounds checks
-            long[] cachePositions = this.cachePositions;
+            long[] lastSectionKeys = this.lastSectionKeys;
 
-            for(int i = 0; i < cachePositions.length; ++i) {
-                if (pos == cachePositions[i]) {
-                    return this.cacheArrays[i];
+            for (int i = 0; i < lastSectionKeys.length; ++i) {
+                if (sectionPos == lastSectionKeys[i]) {
+                    return this.lastSections[i];
                 }
             }
         }
 
         // Move to a separate method to help the JVM inline methods
-        return this.getUncached(pos);
+        return this.getUncached(sectionPos);
     }
 
     @Unique
-    private ChunkNibbleArray getUncached(long pos) {
-        ChunkNibbleArray array;
+    private DataLayer getUncached(long sectionPos) {
+        DataLayer array;
 
         if (this.isShared) {
-            array = this.queue.getAsync(pos);
+            array = this.queue.getAsync(sectionPos);
         } else {
-            array = this.queue.getSync(pos);
+            array = this.queue.getSync(sectionPos);
         }
 
         if (array == null) {
@@ -98,16 +98,16 @@ public abstract class MixinChunkToNibbleArrayMap {
         }
 
         if (this.cacheEnabled) {
-            long[] cachePositions = this.cachePositions;
-            ChunkNibbleArray[] cacheArrays = this.cacheArrays;
+            long[] lastSectionKeys = this.lastSectionKeys;
+            DataLayer[] lastSections = this.lastSections;
 
-            for(int i = cacheArrays.length - 1; i > 0; --i) {
-                cachePositions[i] = cachePositions[i - 1];
-                cacheArrays[i] = cacheArrays[i - 1];
+            for (int i = lastSections.length - 1; i > 0; --i) {
+                lastSectionKeys[i] = lastSectionKeys[i - 1];
+                lastSections[i] = lastSections[i - 1];
             }
 
-            cachePositions[0] = pos;
-            cacheArrays[0] = array;
+            lastSectionKeys[0] = sectionPos;
+            lastSections[0] = array;
         }
 
         return array;
@@ -118,10 +118,10 @@ public abstract class MixinChunkToNibbleArrayMap {
      * @author JellySquid
      */
     @Overwrite
-    public void put(long pos, ChunkNibbleArray data) {
+    public void setLayer(long sectionPos, DataLayer data) {
         this.checkExclusiveOwner();
 
-        this.queue.putSync(pos, data);
+        this.queue.putSync(sectionPos, data);
     }
 
     /**
@@ -130,10 +130,10 @@ public abstract class MixinChunkToNibbleArrayMap {
      */
     @SuppressWarnings("OverwriteModifiers")
     @Overwrite
-    public ChunkNibbleArray removeChunk(long chunkPos) {
+    public DataLayer removeLayer(long sectionPos) {
         this.checkExclusiveOwner();
 
-        return this.queue.removeSync(chunkPos);
+        return this.queue.removeSync(sectionPos);
     }
 
     /**
@@ -141,11 +141,11 @@ public abstract class MixinChunkToNibbleArrayMap {
      * @author JellySquid
      */
     @Overwrite
-    public boolean containsKey(long chunkPos) {
+    public boolean hasLayer(long sectionPos) {
         if (this.isShared) {
-            return this.queue.getAsync(chunkPos) != null;
+            return this.queue.getAsync(sectionPos) != null;
         } else {
-            return this.queue.containsSync(chunkPos);
+            return this.queue.containsSync(sectionPos);
         }
     }
 
@@ -164,14 +164,15 @@ public abstract class MixinChunkToNibbleArrayMap {
      * Returns the queue of pending changes for this map.
      */
     @Unique
-    protected DoubleBufferedLong2ObjectHashMap<ChunkNibbleArray> getUpdateQueue() {
+    protected DoubleBufferedLong2ObjectHashMap<DataLayer> getUpdateQueue() {
         return this.queue;
     }
 
     /**
      * Makes this map a shared copy of another. The shared copy cannot be directly written into.
      */
-    protected void makeSharedCopy(final DoubleBufferedLong2ObjectHashMap<ChunkNibbleArray> queue) {
+    @Unique
+    protected void makeSharedCopy(final DoubleBufferedLong2ObjectHashMap<DataLayer> queue) {
         this.queue = queue;
         this.isShared = true;
 
